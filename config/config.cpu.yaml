@@ -1,0 +1,49 @@
+inference:
+  device: cpu
+  model: models/yolov8n.pt
+  model_name: vehicle_person_detector
+  model_version: yolov8n-coco
+  image_size: 640
+  batch_size: 2
+  batch_timeout_ms: 100
+  target_classes:
+  - person
+  - car
+cameras:
+- id: camera_001
+  enabled: true
+  url: rtsp://mediamtx:8554/camera_001
+  confidence_threshold: 0.5
+  frame_interval: 5
+- id: camera_002
+  enabled: true
+  url: rtsp://mediamtx:8554/camera_002
+  confidence_threshold: 0.5
+  frame_interval: 5
+- id: camera_003
+  enabled: false
+  url: rtsp://mediamtx:8554/camera_003
+  confidence_threshold: 0.5
+  frame_interval: 5
+- id: camera_004
+  enabled: false
+  url: rtsp://mediamtx:8554/camera_004
+  confidence_threshold: 0.5
+  frame_interval: 5
+kafka:
+  bootstrap_servers: kafka:9092
+  detections_topic: detections
+  camera_status_topic: camera-status
+storage:
+  type: local
+  directory: outputs/frames
+  retention_days: 30
+pipeline:
+  decoder: cpu
+  queue_size: 2
+  reconnect_interval_seconds: 5
+  read_timeout_seconds: 10
+  status_interval_seconds: 10
+metrics:
+  interval_seconds: 10
+log_level: INFO

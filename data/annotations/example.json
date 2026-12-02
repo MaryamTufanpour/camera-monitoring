@@ -1,0 +1,5 @@
+{
+  "target_class": "person",
+  "positive_intervals": [{"start": 10.0, "end": 25.0}],
+  "negative_intervals": [{"start": 0.0, "end": 10.0}, {"start": 25.0, "end": 60.0}]
+}

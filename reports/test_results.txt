@@ -1,0 +1,23 @@
+........................................................                 [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.13.5-final-0 ________________
+
+Name                    Stmts   Miss  Cover   Missing
+-----------------------------------------------------
+src/__init__.py             0      0   100%
+src/camera.py             160     39    76%   27-31, 41-57, 74, 78-87, 103-105, 125-126, 146, 155, 165, 176-177
+src/config.py              69      7    90%   11, 26, 30, 35, 50, 68-69
+src/detector.py            55     15    73%   21-34, 39, 59
+src/frame_storage.py       33      2    94%   37-38
+src/kafka_producer.py      43      3    93%   11-12, 53
+src/main.py                69     69     0%   1-76
+src/messages.py             7      0   100%
+src/metrics.py            116     34    71%   31-37, 50-52, 83-86, 89-93, 123, 127-141
+src/pipeline.py           117      8    93%   56, 82-84, 93, 114-115, 124
+src/tracker.py             40      0   100%
+-----------------------------------------------------
+TOTAL                     709    177    75%
+56 passed, 4 deselected in 0.79s
+
+Actual command: pytest -q --cov=src --cov-report=term-missing
+Actual test environment: Python 3.13.5, torch 2.10.0+cpu, OpenCV 4.13.0, NumPy 2.3.5, psutil 7.2.2, PyYAML 6.0.3; FFmpeg 7.1.5. CUDA unavailable. Pinned target dependencies not installed/verified. 4 integration cases deselected by default, not skipped or passed. Docker executable absent; Ultralytics/confluent-kafka absent; no model weights; DNS external access failed. Python compileall, shell syntax, YAML parse/config validation, four generated synthetic H.264 clip decode checks completed successfully. These do not establish end-to-end service performance.

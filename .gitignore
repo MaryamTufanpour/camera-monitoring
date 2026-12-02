@@ -1,0 +1,14 @@
+__pycache__/
+.pytest_cache/
+.coverage
+.venv/
+.env
+*.pt
+*.mp4
+*.avi
+*.webm
+outputs/**
+!outputs/**/
+!outputs/**/.gitkeep
+
+project-history.bundle
