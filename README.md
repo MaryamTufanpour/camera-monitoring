@@ -1,12 +1,14 @@
 # AI Camera Monitoring
 
-A small, CPU-first proof of concept for the AI Engineer practical assignment. Four looping RTSP camera streams (or two on weaker laptops) are read independently, sampled and batched. One pretrained YOLOv8n model detects people/cars, an independent tracker assigns IDs, meaningful JPEGs are retained locally, and Kafka receives metadata only.
+I built this as a small, CPU-first proof of concept for an AI Engineer practical assignment. It reads two or four independent RTSP streams and batches frames for one pretrained YOLOv8n model. Each camera has its own tracker for people and cars. The pipeline saves JPEGs when it finds a target and sends metadata to Kafka.
 
-**Verification status:** 56 unit tests passed (75% source coverage) in the available CPU environment; four synthetic H.264 videos were generated and decoded. Docker, live MediaMTX/Kafka, actual YOLO weights, NVIDIA inference/decoding, the 10-minute benchmark and company evaluation data were unavailable. See [checklist](docs/SUBMISSION_CHECKLIST.md) and [limitations](reports/limitations.md). This is an implementation for local verification, not a fully validated deployment. No performance figures have been invented.
+On CPU, all 56 unit tests passed with 75% source coverage. I also generated and decoded four synthetic H.264 clips. The performance report records a short two-camera CPU run. The ten-minute benchmark, live integration tests, GPU checks, and evaluation on company footage are still pending. [Performance report](reports/performance_report.md) · [Submission checklist](docs/SUBMISSION_CHECKLIST.md)
 
 ## 1. Objective and assignment requirements
 
-RTSP input → detection and tracking → one JSON message per processed frame (`detections`) → local JPEG only for meaningful frames → camera health (`camera-status`). Cameras are individually configurable and reconnect automatically. Both Kafka metadata and images have 30-day retention. The original assignment prefers NVIDIA DeepStream and GPU decoding; this implementation uses a portable Python/FFmpeg approach because the development laptop has no NVIDIA GPU. GPU support is provided but not verified. Reports and demo guidance are included; company videos and actual hardware measurements still need to be supplied.
+Each camera has its own settings and reconnects automatically. Every processed frame produces one JSON message on `detections`. If the frame has a target detection, the pipeline also saves a JPEG. Camera health updates go to `camera-status`. The default retention for Kafka messages and saved frames is 30 days.
+
+The assignment recommends NVIDIA DeepStream and GPU decoding. I used Python and FFmpeg so I could develop and test on my laptop's CPU. The repo also includes a GPU setup and guides for the demo and benchmark.
 
 ## 2. Architecture
 
@@ -27,14 +29,14 @@ flowchart LR
     A --> H[Kafka camera-status]
 ```
 
-See [architecture report](reports/architecture.md) for sequence, state, storage and batching diagrams. Python 3.11, FFmpeg/FFprobe, OpenCV, Ultralytics YOLO, PyTorch, Apache Kafka (KRaft), confluent-kafka, MediaMTX, YAML, pytest, psutil and optional NVML. The custom class-aware IoU tracker is smaller than ByteTrack and does not require another dependency; it has weaker association during occlusion and fast motion. There is no database, frontend or Redis.
+The app runs on Python 3.11, with FFmpeg and FFprobe for video, OpenCV for images, and Ultralytics YOLO on PyTorch. MediaMTX serves RTSP, and `confluent-kafka` publishes to a Kafka broker in KRaft mode. YAML holds the configuration, pytest runs the tests, and psutil and optional NVML collect resource metrics. [Architecture diagrams](reports/architecture.md)
 
 ## 3. Directory layout and modules
 
 ```text
 ai-camera-monitoring/
 ├── config/       # four-camera, two-camera CPU, GPU and RTSP configuration
-├── src/          # production processing pipeline
+├── src/          # camera processing pipeline
 │   ├── main.py, config.py
 │   ├── camera.py, detector.py, tracker.py, pipeline.py
 │   ├── messages.py, kafka_producer.py, frame_storage.py, metrics.py
@@ -43,7 +45,7 @@ ai-camera-monitoring/
 ├── data/         # videos, evaluation clips and annotations
 ├── models/       # weights downloaded on first use / supplied by user
 ├── outputs/      # frames, logs, benchmarks, evaluation
-├── reports/      # architecture, measured-result templates, scale, limitations
+├── reports/      # architecture, performance report, and test results
 ├── docs/         # demo, code walkthrough, Git, submission checklist
 ├── Dockerfile, Dockerfile.gpu, Dockerfile.publisher
 ├── docker-compose.yml, docker-compose.gpu.yml
@@ -51,11 +53,17 @@ ai-camera-monitoring/
 └── README.md
 ```
 
-`main` loads config/model once, constructs the pipeline and handles signals. `camera` starts FFprobe/FFmpeg readers and samples frames into small queues. `detector` maps YOLO predictions to original pixel coordinates; `tracker` uses class-aware IoU; `pipeline` batches fairly, filters per camera, stores images and sends metadata. `messages` builds the schema. `kafka_producer` handles asynchronous delivery callbacks. `frame_storage` writes atomically and removes expired files. `metrics` records counters, actual delivery latency and resource usage. See [walkthrough](docs/CODE_WALKTHROUGH.md).
+`main.py` loads the config and model, starts the pipeline, and handles shutdown signals. Each reader in `camera.py` probes its stream with FFprobe, decodes with FFmpeg, and samples frames into a bounded queue.
+
+`pipeline.py` batches frames in round-robin order, and `detector.py` maps predictions to the original frame coordinates. The pipeline filters results per camera, uses `tracker.py` to match overlapping boxes of the same class, then saves images with detections and publishes metadata.
+
+`messages.py` builds the Kafka messages, and `kafka_producer.py` handles asynchronous delivery callbacks. `frame_storage.py` writes JPEGs atomically and removes expired files. `metrics.py` records counters, delivery latency, and resource usage. [Code walkthrough](docs/CODE_WALKTHROUGH.md)
 
 ## 4. Prerequisites and Ubuntu setup
 
-Ubuntu 22.04/24.04 x86-64, Docker Engine with Compose v2 plugin, Python 3.11 (for local development), FFmpeg, disk space for Docker images/model/frames. CPU mode requires no NVIDIA GPU or toolkit. Start with two streams on an Intel Iris Xe laptop, 8–16 GB RAM recommended for Docker and inference; capacity is not measured. Install Docker following the official [Ubuntu instructions](https://docs.docker.com/engine/install/ubuntu/); if permitted, configure non-root access per Docker docs (docker group is effectively root-equivalent), or use `sudo docker`.
+Use Ubuntu 22.04 or 24.04 on x86-64 with Docker Engine, Compose v2, and FFmpeg. Leave disk space for container images, weights, and frames. On a laptop with Intel Iris Xe graphics, I'd start with two streams and allow 8–16 GB of RAM for Docker and inference.
+
+Follow Docker's Ubuntu setup instructions. You can run Docker with `sudo docker` or configure access through the `docker` group, which grants root-equivalent permissions. [Docker Engine on Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
 
 ```bash
 sudo apt update
@@ -67,11 +75,11 @@ docker compose version
 mkdir -p data/videos models outputs/frames outputs/benchmarks outputs/evaluation
 ```
 
-Python 3.11 is used in the container; for local execution use an existing Conda env or Python 3.11 installation. The first run requires Internet for image builds and pretrained weights. Subsequent offline runs need all image layers and the `models/yolov8n.pt` file cached. No credentials in the archive. If first model download fails, use the official YOLOv8n weights from Ultralytics and place them at that path.
+Use Python 3.11 for local development to match the container. The first run needs internet access to build images and download weights. Later runs can use cached images and `models/yolov8n.pt` offline. If the download fails, save the official Ultralytics YOLOv8n weights at that path.
 
-## 5. Prepare sample videos (no physical camera)
+## 5. Prepare sample videos
 
-Default Compose automatically generates four deterministic 640×360, 15 FPS synthetic H.264 clips if `data/videos/camera_001.mp4` through `camera_004.mp4` are missing. They are useful for RTSP/empty-result infrastructure testing, not real-world model accuracy. **For a meaningful detection demo, use real clips.** Two licensed Wikimedia source videos can be downloaded, converted and reused as four distinct RTSP streams (same footage on cameras 1/3 and 2/4):
+Compose fills in missing `camera_001.mp4` through `camera_004.mp4` files in `data/videos/` with repeatable 640×360 H.264 clips at 15 FPS. Use them to check RTSP and empty results. For a detection demo, use footage with people or cars. The demo download uses two licensed Wikimedia videos, one for cameras 1 and 3 and the other for cameras 2 and 4.
 
 ```bash
 python3 scripts/download_sample_videos.py --demo-set
@@ -81,37 +89,41 @@ python3 scripts/download_sample_videos.py --url 'YOUR_DIRECT_VIDEO_URL' --camera
 python3 scripts/generate_test_videos.py --missing-only
 ```
 
-Download availability was not tested due to DNS restrictions. You can manually download the originals from [pedestrians](https://commons.wikimedia.org/wiki/File:People_waiting_to_cross_the_street.webm) and [street traffic](https://commons.wikimedia.org/wiki/File:Street_traffic.webm), and convert via `ffmpeg -i input.webm -an -c:v libx264 -pix_fmt yuv420p data/videos/camera_001.mp4`. Retain the corresponding attribution, license and modification notice (see `data/videos/ASSET_LICENSES.md`). To use local clips, name them `camera_001.mp4` etc. Use authorized footage only. Publishers use `-re -stream_loop -1` and H.264 encoding, each on a distinct RTSP path. `config/mediamtx.yml` serves TCP RTSP on port 8554. This is a true RTSP pipeline, not direct video-file inference. `rtsp://localhost:8554/camera_001` works from host when Compose is running. Containers use `rtsp://mediamtx:8554/camera_001`. Test with:
+DNS restrictions kept me from testing the download. You can also download the source videos manually and convert them with `ffmpeg -i input.webm -an -c:v libx264 -pix_fmt yuv420p data/videos/camera_001.mp4`. [Pedestrian clip](https://commons.wikimedia.org/wiki/File:People_waiting_to_cross_the_street.webm) · [Street traffic clip](https://commons.wikimedia.org/wiki/File:Street_traffic.webm)
+
+Use clips you have permission to use and name them `camera_001.mp4` through `camera_004.mp4`. Keep the source attribution, license, and a note about any changes with each clip. [Asset licenses](data/videos/ASSET_LICENSES.md)
+
+FFmpeg loops each clip in real time with `-re -stream_loop -1` and publishes H.264 to a separate RTSP path. MediaMTX serves RTSP over TCP on port 8554 from `config/mediamtx.yml`. With Compose running, use `rtsp://localhost:8554/camera_001` on the host or `rtsp://mediamtx:8554/camera_001` in a container.
 
 ```bash
 ffplay -rtsp_transport tcp rtsp://localhost:8554/camera_001
 ```
 
-FFmpeg automatically loops; publisher container restart policy restarts failed FFmpeg. Changes to source files require publisher restart. The four-stream simulation uses H.264; external H.265 input can be configured but is unverified. For 4MP experiments, use representative authorized 4MP clips; no 4MP result is claimed.
+Docker restarts a failed publisher. Restart the publisher after replacing a clip. You can configure an external H.265 stream, which still needs a live test. For 4MP experiments, use representative, authorized clips.
 
 ## 6. Run on CPU with Docker (recommended)
 
-Four cameras, default CPU:
+The default CPU setup starts all four cameras.
 
 ```bash
 docker compose up --build
 ```
 
-Two cameras on weaker hardware (starts only required publishers; leave default YAML unchanged):
+For two cameras, select the CPU config and start the `pipeline` service. Compose brings up `publisher1` and `publisher2` as dependencies.
 
 ```bash
 docker compose down
 CONFIG_FILE=config/config.cpu.yaml docker compose up --build pipeline
 ```
 
-The `pipeline` service depends on `publisher1` and `publisher2`; the default full `up` also starts 3 and 4. `prepare` generates missing sample videos, `kafka-init` creates topics after Kafka health check, and camera readers retry even if publishers are not ready. The model loads once; missing official weights are downloaded and copied to the mounted `models` directory. For preparation explicitly:
+`prepare` generates missing clips, and `kafka-init` creates topics once Kafka is healthy. Camera readers retry until their streams are ready. At startup, the pipeline fetches missing YOLOv8n weights and saves them in the mounted `models/` directory. You can also prepare them ahead of time.
 
 ```bash
 docker compose build pipeline
 docker compose run --rm --no-deps pipeline python -m scripts.prepare_model
 ```
 
-For background startup use `-d`; view logs and stop:
+Add `-d` to start in the background. You can follow the pipeline logs, check the services, or stop the stack with Compose.
 
 ```bash
 docker compose logs -f pipeline
@@ -119,11 +131,13 @@ docker compose ps
 docker compose down
 ```
 
-Outputs are mounted under `outputs/` and Kafka data persists in named volume `kafka-data`. Containers may create root-owned local files; fix ownership of project directories if needed with `sudo chown -R "$USER":"$(id -gn)" data models outputs`. Do not use `down -v` unless you intend to delete Kafka data. RTSP and broker host ports bind to localhost; no authentication/TLS in this local assignment. Do not expose it on a public network.
+Generated files go under `outputs/`, and Kafka data persists in the `kafka-data` volume. If containers leave root-owned files in the mounted directories, you can fix ownership with `sudo chown -R "$USER":"$(id -gn)" data models outputs`. Adding `-v` to `docker compose down` deletes the volumes, including Kafka data.
+
+The RTSP and Kafka host ports bind to localhost. Both services use unauthenticated, unencrypted connections, so keep this setup local.
 
 ## 7. GPU and auto mode
 
-GPU inference needs a compatible NVIDIA driver, Docker NVIDIA Container Toolkit, and CUDA-enabled PyTorch. The GPU Dockerfile uses PyTorch 2.5.1 CUDA 12.4 wheels, while CPU uses CPU-only wheels. Check driver compatibility and [NVIDIA setup instructions](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html). Typical steps after installing the toolkit:
+GPU inference needs a compatible NVIDIA driver, the NVIDIA Container Toolkit, and CUDA-enabled PyTorch. The GPU Dockerfile uses PyTorch 2.5.1 with CUDA 12.4 wheels. The CPU Dockerfile uses CPU-only wheels. [NVIDIA Container Toolkit installation guide](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
 
 ```bash
 nvidia-smi
@@ -132,11 +146,13 @@ sudo systemctl restart docker
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
 ```
 
-`config/config.gpu.yaml` requests `cuda` inference and `auto` decoding. Inference `cpu` = CPU, `cuda` = explicit CUDA (fails clearly if unavailable), `auto` = choose CUDA if available. Decoder setting is independent: `cpu`, `cuda`, `auto`. FFmpeg checks advertised CUDA acceleration, tries it and falls back to CPU if unavailable or first frame fails. Decoding still returns host BGR frames (not zero-copy); GPU mode is not DeepStream. Set `pipeline.decoder: cpu` to explicitly disable hardware decoding. Verify actual GPU decoding via NVIDIA tools, e.g. `nvidia-smi dmon`, and actual stream logs; FFmpeg advertising CUDA does not establish hardware use. No GPU execution was tested here.
+`config/config.gpu.yaml` requests `cuda` inference and `auto` decoding. Set `inference.device` to `cpu` for CPU inference, `cuda` to require CUDA, or `auto` to use CUDA if available. An explicit `cuda` request fails at startup if CUDA is unavailable.
+
+For `pipeline.decoder`, use `cpu` for software decoding or choose `cuda` or `auto` to try hardware decoding. The reader falls back to CPU if FFmpeg lacks CUDA support or fails before the first frame. Decoded BGR frames go back to host memory. Check the stream logs and `nvidia-smi dmon` to confirm GPU decoding.
 
 ## 8. Local Python development
 
-Use Conda or an existing Python 3.11 environment:
+Use an existing Python 3.11 environment or create one with Conda.
 
 ```bash
 conda create -n camera-monitor python=3.11 -y
@@ -148,11 +164,19 @@ docker compose up -d kafka-init mediamtx publisher1 publisher2
 RTSP_HOST=localhost KAFKA_BOOTSTRAP=localhost:29092 python -m src.main --config config/config.cpu.yaml
 ```
 
-For four local readers, start `publisher3 publisher4` too and use `config/config.yaml`. Never run two pipeline processes on the same cameras simultaneously for a clean benchmark. For local GPU replace the PyTorch wheel index with `https://download.pytorch.org/whl/cu124` and use the GPU config. All scripts importing `src` are invoked with `python -m` from project root, not as file paths.
+To use four cameras, start `publisher3` and `publisher4` as well and select `config/config.yaml`. For a local GPU run, install PyTorch from the CUDA 12.4 wheel index at `https://download.pytorch.org/whl/cu124` and use `config/config.gpu.yaml`. Run scripts that import `src` with `python -m` from the project root.
 
 ## 9. Configuration and live modifications
 
-Edit `config/config.yaml` (four), `config/config.cpu.yaml` (two) or `config/config.gpu.yaml` (four GPU). Changes require pipeline restart, not source changes. `enabled`, `url`, `confidence_threshold` (0..1, inclusive), `frame_interval` (every N decoded frames), `id` per camera. `inference.model`, `model_name`, `model_version`, `target_classes`, `device`, `image_size`, `batch_size`, `batch_timeout_ms` control model. If changing model, also change the metadata name/version and ensure target classes exist. Set `pipeline.queue_size`, `decoder`, `read_timeout_seconds`, `reconnect_interval_seconds`, `status_interval_seconds`; adjust `storage.directory`, `retention_days`, `metrics.interval_seconds`, `log_level`. The supplied broker topics are fixed by initialization (`detections` and `camera-status`); if you change topic names for a different deployment, create those topics with retention and update the consumer. Model is loaded only once. The confidence filter is applied per camera after batch prediction using the lowest threshold of the batch. Frame interval changes reduce inference load, not original decode load.
+Use `config/config.yaml` for four cameras, `config/config.cpu.yaml` for two, or `config/config.gpu.yaml` for four with GPU inference. Restart the pipeline after editing its config.
+
+- Set `id`, `enabled`, `url`, `confidence_threshold`, and `frame_interval` for each camera. The confidence threshold can range from 0 to 1, inclusive. The frame interval samples every Nth decoded frame.
+- Under `inference`, set `model`, `model_name`, `model_version`, `target_classes`, `device`, `image_size`, `batch_size`, and `batch_timeout_ms`. If you change the weights, update the model name and version and check that the model supports the target classes.
+- Under `pipeline`, set `queue_size`, `decoder`, `read_timeout_seconds`, `reconnect_interval_seconds`, and `status_interval_seconds`. For storage and logging, adjust `storage.directory`, `storage.retention_days`, `metrics.interval_seconds`, and `log_level`.
+
+Compose creates `detections` and `camera-status`. If you change the topic names, create the replacement topics with retention and update the consumer.
+
+The model loads once at startup. It runs each batch with the lowest confidence threshold in that batch, then the pipeline filters the results using each camera's own threshold. Sampling happens after decoding, so increasing `frame_interval` reduces the inference load.
 
 ```bash
 # restart with selected YAML (environment used by Compose command)
@@ -161,7 +185,11 @@ CONFIG_FILE=config/config.cpu.yaml docker compose up -d --force-recreate pipelin
 
 ## 10. Kafka topics and message schema
 
-Kafka KRaft broker (`kafka:9092` internally, `localhost:29092` from host). Four partitions per topic, camera ID as key, preserving order within each camera/topic partition (not global order across topics). Idempotent producer, asynchronous delivery callback and bounded retry/buffering; broker failures reported, not silently counted as success. A prolonged outage can lose messages; no durable outbox. Detection schema (illustrative, not captured output):
+Connect to the Kafka KRaft broker at `kafka:9092` from a container or `localhost:29092` from the host. Each topic has four partitions. Using the camera ID as the key keeps messages in order for each camera within a topic.
+
+The producer uses idempotence, asynchronous delivery callbacks, and bounded buffering and retries. Broker errors count as failed deliveries. Messages buffered in memory can be lost during a prolonged outage.
+
+**Example detection message**
 
 ```json
 {
@@ -175,15 +203,25 @@ Kafka KRaft broker (`kafka:9092` internally, `localhost:29092` from host). Four 
 }
 ```
 
-Timestamp is UTC ingress time (not sensor time). `frame_id` integer starts at wall-clock nanoseconds and increments for each decoded frame, including sampled-out frames. Unique within camera/run, highly unlikely collisions between restarts; not a persistent sequence across restarts. ID scope is `(camera_id, object_id, process run)`; reconnect clears association but retains counter. Bounding box uses pixel x/y (top-left), width/height in original decoded frame. No detections → `results: []`, `frame_ref: null`. Failure status may be `inference_error`, `storage_error` or `processing_error`; a storage error may include detections but no JPEG reference. Processing time measures batch inference start through this frame's tracking/storage, excluding queue wait and Kafka ACK. No images or base64 in Kafka.
+The reader assigns a UTC timestamp on frame ingress. The integer `frame_id` starts at the wall clock in nanoseconds and increments for each decoded frame, even when sampling skips it. IDs are unique per camera and run, with collisions across restarts unlikely.
 
-Health example (illustrative):
+Track IDs belong to one camera and process run. The tracker resets on the first frame after a reconnect and uses the next available ID for new tracks. Bounding box coordinates and dimensions are in original frame pixels, with `x` and `y` at the top-left corner.
+
+Frames with no detections have `results: []` and `frame_ref: null`. Failure states are `inference_error`, `storage_error`, and `processing_error`. A storage error can still include detections with a null reference. Processing time runs from the start of batch inference through tracking and storage for the frame, before publishing. Image data stays on disk.
+
+**Example camera status message**
 
 ```json
 {"camera_id":"camera_001","timestamp":"2026-12-01T10:30:05.120Z","status":"offline","reason":"RTSP connection/read failure"}
 ```
 
-`offline`: starting, failed or stopped. `online`: receiving frames. `degraded`: queue overflow recently (within 2 seconds); returns online when healthy. Offline retry emits status at configured heartbeat interval (subject to timeouts); online heartbeat occurs while frames flow. Failure of one reader does not block others. Queues drop oldest sampled frames when full; processing remains real-time-oriented but not hard real-time. Tracker resets on the first frame from a new connection. FFmpeg subprocesses are terminated on shutdown. Inspect:
+- `offline` means the camera is starting, retrying after a failure, or stopped.
+- `online` means the reader is receiving frames.
+- `degraded` means the queue overflowed in the last two seconds. The camera returns to `online` as it recovers.
+
+Readers send status updates at the configured interval during decoding and offline retries, subject to read and reconnect timeouts. Each reader runs independently, drops the oldest sampled frame when its queue fills, and stops FFmpeg at shutdown.
+
+The consumer can watch both topics or read a limited set of earlier messages.
 
 ```bash
 docker compose exec pipeline python -m scripts.consume_messages --topic both
@@ -194,18 +232,22 @@ python -m scripts.consume_messages --bootstrap localhost:29092 --topic camera-st
 
 ## 11. Frame storage and retention
 
-Only JPEGs of meaningful frames (one or more configured target detections at or above threshold) are saved to `outputs/frames/<camera>/<UTC date>/<frame_id>.jpg`. `frame_ref` is a logical `frames/...` relative path; resolve by stripping `frames/` and joining configured storage root. Files use atomic rename. No raw video archive. Periodic cleanup on startup and hourly removes files with modification time older than configured days (30 default). Kafka topics use 30 days retention (segment-based asynchronous deletion, not exact to the millisecond). Storage sizing depends on frame size and event rate. Cleanup manually:
+The pipeline saves a JPEG when a frame has a target detection that meets the camera's threshold. The default path is `outputs/frames/<camera>/<UTC date>/<frame_id>.jpg`. Strip `frames/` from `frame_ref` and join the rest to the configured storage directory to find the image. Each write uses an atomic rename.
+
+At startup and hourly, cleanup removes JPEGs whose modification time is older than the retention period, which defaults to 30 days. Kafka also retains messages for 30 days and deletes expired segments asynchronously. Disk usage depends on frame size and detection frequency.
+
+You can run cleanup manually and list a few saved JPEGs.
 
 ```bash
 docker compose exec pipeline python -m scripts.cleanup_frames
 find outputs/frames -name '*.jpg' | head
 ```
 
-For annotation, save a single consumer JSON line containing a meaningful frame to `outputs/message.json` and run `docker compose exec pipeline python -m scripts.visualize_frame outputs/message.json`; open `outputs/annotated.jpg` on host. No GUI required in container.
+To see detections on a saved frame, copy one line from the consumer with a frame reference into `outputs/message.json`. Run `docker compose exec pipeline python -m scripts.visualize_frame outputs/message.json` and open `outputs/annotated.jpg` on the host.
 
 ## 12. Automated tests
 
-Default unit suite uses mocks/fixtures (no camera, model, Kafka, GPU or Internet needed after dependencies installed).
+Once dependencies are installed, the default test suite runs offline on CPU with fixtures and mocks for cameras, the model, and Kafka.
 
 ```bash
 pytest -v
@@ -214,7 +256,9 @@ pytest -v --cov=src --cov-report=term-missing
 docker compose run --rm --no-deps pipeline pytest -v --cov=src --cov-report=term-missing
 ```
 
-Actual run results are in [test results](reports/test_results.txt). Unit tests are not evidence that Docker/RTSP/Kafka/YOLO integration works. Start the full system, then run real-service tests:
+I saved the CPU test run and coverage report with the project. [Test results](reports/test_results.txt)
+
+Start the full Compose stack to run the RTSP, Kafka, and YOLO integration tests.
 
 ```bash
 docker compose up -d --build
@@ -223,11 +267,13 @@ docker compose exec pipeline pytest -v -m integration
 docker compose exec pipeline pytest -v -m integration -k 'not test_live_rtsp[4]'
 ```
 
-`test_live_rtsp` checks actual frames from two/four RTSP URLs; `test_real_model` runs actual two-image inference; `test_live_kafka_pipeline` consumes both real topics. In GPU container run `TEST_DEVICE=cuda` via `docker compose exec -e TEST_DEVICE=cuda pipeline pytest -v -m integration -k real_model`. For actual positive detection, empty result, disconnection/reconnection, broker interruption and configuration scenarios, see [live scenarios](docs/LIVE_SCENARIOS.md).
+`test_live_rtsp` reads frames from two or four configured streams. `test_real_model` runs inference on two images, and `test_live_kafka_pipeline` reads both Kafka topics. To test inference in the GPU container, run `docker compose exec -e TEST_DEVICE=cuda pipeline pytest -v -m integration -k real_model`.
 
-## 13. Benchmark: real ten-minute measurement
+The live scenario guide covers positive and empty results, camera reconnects, broker interruptions, and configuration changes. [Live scenarios](docs/LIVE_SCENARIOS.md)
 
-The benchmark starts the actual pipeline and records JSONL raw delivery, inference, stream, status and resource events plus summary JSON. Stop normal pipeline while leaving Kafka, MediaMTX and publishers running:
+## 13. Ten-minute benchmark
+
+The benchmark records delivery, inference, stream, camera status, and resource events in `raw.jsonl` and writes `summary.json`. Stop the regular pipeline and leave Kafka, MediaMTX, and the publishers running.
 
 ```bash
 docker compose up -d --build
@@ -237,45 +283,54 @@ docker compose run --rm --no-deps pipeline python -m scripts.benchmark --duratio
 python3 -m scripts.render_reports benchmark outputs/benchmarks/cpu-2/summary.json reports/performance_report.md
 ```
 
-For local execution use `RTSP_HOST=localhost KAFKA_BOOTSTRAP=localhost:29092 python -m scripts.benchmark --duration 600 --cameras 2`. For GPU run the same `run` using both Compose files and `--config config/config.gpu.yaml`. Use new output directory per run. Benchmark includes startup/reconnect in observation window, excludes model loading and final flush from FPS denominator, records ACKs during drain. Duration may slightly exceed requested time to finish a batch. Processed FPS includes failed inference attempts; successful count separate. Latency is monotonic timestamp from completed decoded frame read to successful Kafka delivery callback, excludes sensor-to-ingress, includes queue/inference/storage/producer delay and polling. Median/P95 are for successful detection-topic deliveries only; failed messages counted separately. `summary.json` includes measured resolution/codec, device, model, batch, interval, per-camera FPS/drops, CPU/RAM, GPU utilization/memory if NVML available, peak and final active cameras. Host-level resource readings in containers may be host rather than cgroup values; process RSS and child RSS exclude other services. Runtime samples bounded; raw benchmark JSONL retains all recorded events. For exact long-run percentile beyond 100k observations recompute from raw JSONL. Compare batch sizes and intervals via separate runs with edited YAML and identical clips. Do not submit a zero-camera or incomplete run as capacity evidence.
+Use a fresh output directory for each run. For a local run, use `RTSP_HOST=localhost KAFKA_BOOTSTRAP=localhost:29092 python -m scripts.benchmark --duration 600 --cameras 2`. For GPU, use both Compose files and pass `--config config/config.gpu.yaml`.
+
+Timing starts after model load and includes camera startup and reconnects. FPS uses the elapsed time before shutdown and the final Kafka flush. The last batch can take a little longer than the requested run, and acknowledgments during the flush still count. Processed FPS includes failed inference attempts, and successful frames have their own count.
+
+Latency measures the time from a completed frame read to a successful Kafka delivery callback using a monotonic clock. It includes queueing, inference, storage, producer delay, and polling. Median and P95 summarize successful detection messages. Failure counts are reported separately.
+
+`summary.json` records the stream resolution and codec, device, model, batch size, frame interval, per-camera FPS and drops, CPU and RAM usage, and peak and final active camera counts. It includes GPU utilization and memory when NVML is available. System readings from inside a container can reflect the host. Process and child RSS cover the pipeline and its subprocesses.
+
+The pipeline keeps a bounded set of samples in memory. For exact percentiles past 100,000 samples, recompute them from all events in `raw.jsonl`. To compare batch sizes or frame intervals, edit the YAML and run with the same clips. Use completed runs with active cameras to evaluate capacity.
 
 ## 14. Evaluate one model
 
-Company evaluation videos are not attached. Put one or two in `data/evaluation/`, create real annotated positive and negative intervals after watching each. `data/annotations/example.json` is an example format, not a ground truth file. Use constant-FPS video; convert variable FPS if necessary (`ffmpeg -i input.mp4 -vf fps=25 -c:v libx264 -an data/evaluation/evaluation_01.mp4`). Annotation intervals are half-open `[start,end)` seconds, nonoverlapping, target class present throughout positives and absent throughout negatives; unannotated periods excluded. With dependencies installed:
+Place one or two company clips in `data/evaluation/` and mark the positive and negative intervals after watching each clip. See `data/annotations/example.json` for the format. Use a constant frame rate. To convert a clip, run `ffmpeg -i input.mp4 -vf fps=25 -c:v libx264 -an data/evaluation/evaluation_01.mp4`.
+
+Use nonoverlapping `[start,end)` intervals in seconds. The target class should be present throughout positive intervals and absent throughout negative ones. The evaluation uses only annotated intervals.
 
 ```bash
 python -m scripts.evaluate_model --video data/evaluation/evaluation_01.mp4 --annotations data/annotations/evaluation_01.json --consecutive 3 --output outputs/evaluation/run1
 python -m scripts.render_reports evaluation outputs/evaluation/run1/evaluation.json reports/model_evaluation.md
 ```
 
-Or inside running Compose container with `docker compose run --rm --no-deps pipeline python -m scripts.evaluate_model --video data/evaluation/evaluation_01.mp4 --annotations data/annotations/evaluation_01.json --output outputs/evaluation/run1` (stop the regular pipeline to avoid concurrent load). The script runs YOLO once per video frame, caches max target confidence, compares thresholds .30,.40,.50,.60,.70 for single-frame and consecutive-frame confirmation. False alarm = rising edge of a confirmed alert within an annotated negative interval, divided by negative hours. Delay = video timestamp of first confirmed hit minus interval start; missed intervals excluded from mean delay, counted separately. No samples = uncovered, not true negatives. Interval-level presence labels cannot validate box localization or per-object correctness. No results are fabricated. Recommended threshold prioritizes detected-interval coverage, then fewer false alarms, shorter delay, higher threshold. Inspect errors and add visual hypotheses before submission; consecutive confirmation is offline-only, not applied live. For a second clip repeat with its own annotations and output; summarize combined counts, negative durations and delay distribution before making a joint recommendation. Keep final model report to one page.
+To run the evaluation in Docker, stop the regular pipeline to avoid competing for resources and run `docker compose run --rm --no-deps pipeline python -m scripts.evaluate_model --video data/evaluation/evaluation_01.mp4 --annotations data/annotations/evaluation_01.json --output outputs/evaluation/run1`.
+
+The script saves the highest target confidence from one YOLO pass per frame. It tests thresholds of 0.30, 0.40, 0.50, 0.60, and 0.70 with both single-frame and consecutive-frame confirmation in the offline evaluation.
+
+A false alarm is a new confirmed alert in a negative interval. The rate divides the count by the total hours of negative intervals with samples. Detection delay measures from the start of a positive interval to its first confirmed hit. The mean uses detected intervals, with misses counted separately. Intervals without samples are marked uncovered. The labels measure class presence over time. Box and per-object accuracy would need more detailed annotations.
+
+The script recommends the threshold with the highest detection rate, then prefers fewer false alarms per hour, shorter mean delay, and a higher threshold. Use the saved examples to explain likely errors. For a second clip, use its own annotations and output directory, then combine counts, negative durations, and delays before choosing a shared threshold. Keep the final model report to one page.
 
 ## 15. Scaling to 40 cameras and technical decisions
 
-See [scaling note](reports/scaling_to_40_cameras.md): estimate decoded FPS separately from sampled inference FPS, measure GPU hardware decoding and throughput on representative 4MP H.264/H.265 streams; no unmeasured GPU count. Python/YOLO selected for simplicity and portability, FFmpeg for direct RTSP and decode options, MediaMTX for simulation, Kafka for downstream consumers, local storage because assignment allows it. On production NVIDIA hardware DeepStream or TensorRT can reduce memory copies and improve batching, but no comparative speed claim is made. The greedy IoU tracker is a deliberate simplicity trade-off. ByteTrack/BoT-SORT can be substituted for stronger association.
+For 40 cameras, I'd measure hardware decoding throughput and sampled inference FPS separately on representative 4MP H.264 and H.265 streams. Those numbers would help estimate GPU requirements. I'd also test whether DeepStream or TensorRT could reduce memory copies and improve batching on NVIDIA hardware.
+
+I chose Python and YOLO for portability, FFmpeg for direct RTSP and decoder options, and MediaMTX to simulate cameras. Kafka lets downstream consumers use the metadata independently, and local JPEG storage meets the assignment requirements.
+
+I wrote a small class-aware IoU tracker to keep dependencies down. It can lose tracks when objects are occluded or move quickly. I'd consider ByteTrack or BoT-SORT if the footage calls for stronger tracking.
 
 ## 16. Logging, troubleshooting and limitations
 
-Logs go to stdout; Docker captures them. `LOG_LEVEL=DEBUG` if needed. No per-frame INFO spam. To preserve logs: `docker compose logs --no-color pipeline > outputs/logs/pipeline.log`.
+The pipeline logs status and metrics to stdout at `INFO`, and Docker captures the output. Set `LOG_LEVEL=DEBUG` for more detail. To save a copy, run `docker compose logs --no-color pipeline > outputs/logs/pipeline.log`.
 
 | Symptom | Action |
 |---|---|
-| Camera offline | `docker compose logs publisher1 mediamtx`; check sample file, stream path, FFplay; wait for retry. |
-| Model download fails | Download official weights on network-enabled machine, copy to models/yolov8n.pt. |
-| Kafka errors | `docker compose logs kafka kafka-init`; confirm listeners and topics. |
-| CPU overloaded | use two streams, increase frame_interval, reduce image_size (e.g. 416), adjust batch; measure quality impact. |
-| GPU unavailable | use CPU Compose; explicit CUDA fails without GPU, decoder can fall back. |
-| No saved images | synthetic videos may contain no real targets; use real licensed video and inspect thresholds. |
-| Permission denied | check ownership of mounted directories. |
-| Old data | consumer defaults to latest; `--from-beginning` includes earlier runs. |
-
-See [limitations](reports/limitations.md), [submission checklist](docs/SUBMISSION_CHECKLIST.md), [demo guide](docs/DEMO_GUIDE.md), [Git workflow](docs/GIT_WORKFLOW.md). Future work: benchmark-driven DeepStream/TensorRT migration, ByteTrack, durable Kafka outbox, security, Prometheus, ROI/line crossing, object storage. MinIO, Prometheus and ROI/line counting are not implemented.
-
-## 17. References and licenses
-
-- Ultralytics YOLOv8 model/library: https://docs.ultralytics.com/models/yolov8/ and https://docs.ultralytics.com/modes/predict/ (AGPL-3.0 or commercial license; review obligations before redistribution/deployment).
-- PyTorch install versions: https://pytorch.org/get-started/previous-versions/ ; BSD-style license.
-- FFmpeg: https://ffmpeg.org/documentation.html (LGPL/GPL depending on build and codecs).
-- MediaMTX: https://github.com/bluenviron/mediamtx (MIT); Kafka: https://kafka.apache.org/39/getting-started/quickstart/ (Apache 2.0); Python client: https://github.com/confluentinc/confluent-kafka-python (Apache 2.0).
-- OpenCV (Apache 2.0), NumPy (BSD), psutil (BSD), PyYAML (MIT), pytest (MIT), NVIDIA NVML Python bindings (see package license).
-- Sample source attribution: `data/videos/ASSET_LICENSES.md`. No external footage or model weights bundled. The assignment itself was used as requirements, not included in archive.
+| Camera offline | Check `docker compose logs publisher1 mediamtx`. Verify the clip and stream path, then try FFplay while the reader retries. |
+| Model download fails | Download the official weights on a machine with internet access and copy them to `models/yolov8n.pt`. |
+| Kafka errors | Check `docker compose logs kafka kafka-init` and confirm the listeners and topics. |
+| High CPU usage | Try two streams, a higher `frame_interval`, a smaller `image_size` such as 416, or a different batch size. Check how the change affects detection quality. |
+| GPU unavailable | Use CPU Compose. Explicit CUDA inference requires a compatible GPU, and the decoder can fall back to CPU. |
+| No saved images | Try a licensed clip with people or cars and check the camera's confidence threshold. |
+| Permission denied | Check the ownership of the mounted directories. |
+| Earlier messages missing | The consumer reads new messages by default. Use `--from-beginning` to read earlier runs. |

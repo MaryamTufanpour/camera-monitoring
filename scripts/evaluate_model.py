@@ -9,6 +9,7 @@ from src.detector import Detector
 
 
 def validate_annotations(data, duration=None):
+    """Validate the target class and nonoverlapping annotation intervals."""
     if not isinstance(data, dict) or not isinstance(data.get('target_class'), str) or not data['target_class']:
         raise ValueError('target_class required')
     combined=[]
@@ -31,6 +32,7 @@ def validate_annotations(data, duration=None):
 
 
 def confirmed(scores, threshold, consecutive):
+    """Yield a confirmation flag per score based on consecutive hits."""
     count=0
     for score in scores:
         count=count+1 if score>=threshold and score>0 else 0
@@ -38,7 +40,8 @@ def confirmed(scores, threshold, consecutive):
 
 
 def evaluate_scores(samples, annotations, threshold, consecutive=1):
-    """Samples: ordered (video_seconds, maximum target confidence; 0 if absent)."""
+    """Measure detection rates, delays, and false alarms from timed scores."""
+    # Samples pair video seconds in order with peak target confidence (0 if absent).
     validate_annotations(annotations)
     if not 0<=threshold<=1 or consecutive<1:
         raise ValueError('Invalid threshold or confirmation length')
@@ -75,6 +78,7 @@ def evaluate_scores(samples, annotations, threshold, consecutive=1):
 
 
 def recommend(rows):
+    """Select the best threshold result with complete interval coverage."""
     valid=[r for r in rows if r['detection_rate'] is not None and r['false_alarms_per_hour'] is not None and not r['uncovered_intervals']]
     if not valid: return None
     # Prefer detection coverage, then false alarms, then delay, then higher threshold.
@@ -82,6 +86,7 @@ def recommend(rows):
 
 
 def evaluate(video, annotations_path, config, thresholds, consecutive, output):
+    """Score detections on an annotated video and save the evaluation results."""
     data=validate_annotations(json.loads(Path(annotations_path).read_text()))
     output=Path(output); output.mkdir(parents=True,exist_ok=True)
     cap=cv2.VideoCapture(str(video))
@@ -124,6 +129,7 @@ def evaluate(video, annotations_path, config, thresholds, consecutive, output):
 
 
 def main():
+    """Run the video evaluation from command-line arguments."""
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--video',required=True); p.add_argument('--annotations',required=True)
     p.add_argument('--config',default='config/config.yaml'); p.add_argument('--thresholds',type=float,nargs='+',default=[.3,.4,.5,.6,.7])

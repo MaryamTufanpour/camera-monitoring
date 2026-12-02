@@ -7,6 +7,7 @@ import urllib.request
 
 
 def download(url, camera, license_note, directory='data/videos'):
+    """Download a camera clip, convert it to H.264, and save its attribution."""
     if not url.startswith(('https://','http://')) or camera not in [f'camera_{i:03}' for i in range(1,5)]:
         raise ValueError('Provide an HTTP(S) URL and camera_001..004')
     directory = Path(directory)

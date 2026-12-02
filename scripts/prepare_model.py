@@ -5,6 +5,7 @@ from ultralytics import YOLO
 
 
 def main():
+    """Download and save YOLOv8n weights if they are missing."""
     dest=Path('models/yolov8n.pt')
     dest.parent.mkdir(exist_ok=True)
     if not dest.exists():

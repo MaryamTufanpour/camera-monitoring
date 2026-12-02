@@ -6,6 +6,7 @@ from src.main import run
 
 
 def main():
+    """Run a timed pipeline benchmark and report where results were saved."""
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--duration',type=float,default=600)
     p.add_argument('--config',default='config/config.yaml')

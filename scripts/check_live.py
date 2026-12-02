@@ -9,6 +9,7 @@ from src.config import load_config
 
 
 def main():
+    """Verify expected camera states and detections from live Kafka messages."""
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--config',default='config/config.yaml')
     p.add_argument('--expect',nargs='+',default=['camera_001','camera_002'])

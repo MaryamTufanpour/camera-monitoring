@@ -15,6 +15,7 @@ from .pipeline import Pipeline
 
 
 def run(config_path, duration=None, output=None, cameras=None):
+    """Run the monitoring pipeline and return its metrics summary."""
     c = load_config(config_path)
     if cameras:
         enabled = [cam for cam in c['cameras'] if cam['enabled']]
@@ -61,6 +62,7 @@ def run(config_path, duration=None, output=None, cameras=None):
 
 
 def main():
+    """Parse command-line options and start camera monitoring."""
     p = argparse.ArgumentParser(description='Multi-camera RTSP monitoring')
     p.add_argument('--config', default='config/config.yaml')
     p.add_argument('--duration', type=float)

@@ -1,24 +1,32 @@
-# Performance report (recorded run)
+# Camera pipeline performance report
 
-Source: `outputs/benchmarks/cpu-2/summary.json`. Duration: 16.61 s; requested window completed: False.
+On 2 December 2026, I recorded **16.61 seconds** of the requested **600-second** benchmark with two H.264 RTSP streams.
 
-Hardware: `{'platform': 'Linux-7.0.0-44-generic-x86_64-with-glibc2.36', 'cpu': '11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz', 'logical_cpus': 8, 'ram_mb': 23772.203125, 'gpu_names': []}`
-Device: cpu; decoder modes: `{'camera_001': 'cpu', 'camera_002': 'cpu'}`.
-Model: models/yolov8n.pt; input 640; batch 2; peak active cameras: 2.
+I ran on Linux x86-64 with an Intel Core i7-1165G7, 8 logical CPUs, and 23.2 GiB of RAM visible to the system. FFmpeg decoded both streams on CPU. YOLOv8n used a 640-pixel input and CPU batches of up to two. Each camera sampled every fifth frame into a two-frame queue.
 
-| Camera | Stream properties | Interval | Processed FPS | Queue drops | Skipped | Detection ACKs | Detection failures |
-|---|---|---:|---:|---:|---:|---:|---:|
-| camera_001 | {'codec_name': 'h264', 'width': 1280, 'height': 720, 'avg_frame_rate': '30000/1001'} | 5 | 1.32 | 66 | 351 | 22 | 0 |
-| camera_002 | {'codec_name': 'h264', 'width': 1920, 'height': 1080, 'avg_frame_rate': '30/1'} | 5 | 1.26 | 66 | 347 | 21 | 0 |
-- overall_processed_fps: 2.5894040200422617
-- median_ingress_to_ack_ms: 1157.100807000461
-- p95_ingress_to_ack_ms: 2317.905505999987
-- latency_samples: 43
-- median_batch_inference_ms: 444.5170339995457
-- p95_batch_inference_ms: 1282.842469499837
-- mean_resources: {'system_cpu_percent': 53.95, 'process_cpu_percent': 161.3, 'system_ram_used_mb': 6428.25, 'process_rss_mb': 421.552734375, 'child_rss_mb': 136.82421875, 'gpu_util_percent': None, 'gpu_memory_used_mb': None}
-- kafka_unresolved_after_flush: 0
+## Throughput and Kafka latency
 
-Latency: decoded frame ingress to successful Kafka delivery callback, not camera capture-to-ACK. FPS includes processing attempts; successes are separately counted in summary.json. Sampling skips and queue drops are separate. Resource sampling is system/process scoped and not total Compose usage.
+| Camera | RTSP source | Processed FPS | Detection ACKs | Median (ms) | P95 (ms) |
+|---|---|---:|---:|---:|---:|
+| `camera_001` | 1280 × 720 at 29.97 FPS | 1.32 | 22 | 1,156.7 | 2,387.6 |
+| `camera_002` | 1920 × 1080 at 30 FPS | 1.26 | 21 | 1,185.9 | 1,469.9 |
+| **Combined** | **2 streams** | **2.59** | **43** | **1,157.1** | **2,317.9** |
 
-Review the raw JSONL and note any startup, outage, or unrepresentative video conditions before submitting.
+Processed FPS includes camera startup. Latency runs from decoded-frame ingress to the successful Kafka delivery callback. Kafka acknowledged one detection message for each processed frame.
+
+## Resource use
+
+| Resource | Mean of two samples |
+|---|---:|
+| System CPU | 53.95% |
+| Pipeline CPU | 161.3% |
+| System RAM in use | 6.28 GiB |
+| Pipeline RSS | 421.6 MiB |
+| Child process RSS | 136.8 MiB |
+| GPU utilization and memory | Unavailable in this CPU run |
+
+One sample was taken during startup. For pipeline CPU, 100% represents one fully used logical CPU.
+
+## What limited throughput
+
+Both cameras reported `degraded`, and the pipeline counted 132 of 175 sampled frames as dropped. The drop counter includes queue cleanup. Median batch inference took 444.5 ms, which suggests CPU inference was struggling to keep up with the sampled frames. The full ten-minute run is still needed to measure sustained throughput. [Benchmark summary](../outputs/benchmarks/cpu-2/summary.json) · [Raw event log](../outputs/benchmarks/cpu-2/raw.jsonl)

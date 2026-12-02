@@ -12,6 +12,7 @@ pytestmark=pytest.mark.integration
 
 @pytest.mark.parametrize('count',[2,4])
 def test_live_rtsp(count):
+    """Verify two or four live RTSP streams yield frames."""
     config=load_config('config/config.yaml')
     readers=[]
     try:
@@ -24,6 +25,7 @@ def test_live_rtsp(count):
 
 
 def test_real_model():
+    """Verify the real detector returns one result list per image."""
     import numpy as np
     config=load_config('config/config.yaml')['inference']
     config['device']=os.getenv('TEST_DEVICE','cpu')
@@ -33,6 +35,7 @@ def test_real_model():
 
 
 def test_live_kafka_pipeline():
+    """Verify live Kafka messages and frame references across cameras."""
     from confluent_kafka import Consumer
     c=Consumer({'bootstrap.servers':os.getenv('KAFKA_BOOTSTRAP','kafka:9092'),'group.id':'integration-'+uuid.uuid4().hex,'auto.offset.reset':'latest'})
     c.subscribe(['detections','camera-status']); seen=set(); cameras=set(); deadline=time.monotonic()+60

@@ -5,6 +5,7 @@ import yaml
 
 
 def load_config(path):
+    """Load and validate YAML settings, then apply host overrides."""
     with open(path, encoding='utf-8') as f:
         c = yaml.safe_load(f)
     if not isinstance(c, dict):
@@ -62,6 +63,7 @@ def load_config(path):
 
 
 def select_device(mode, cuda_available=None):
+    """Choose CPU or CUDA for inference based on mode and availability."""
     if mode == 'cpu':
         return 'cpu'
     if cuda_available is None:

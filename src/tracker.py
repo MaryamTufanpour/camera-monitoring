@@ -2,6 +2,7 @@
 
 
 def iou(a, b):
+    """Return the intersection over union of two bounding boxes."""
     w = max(0, min(a['x']+a['width'], b['x']+b['width'])-max(a['x'], b['x']))
     h = max(0, min(a['y']+a['height'], b['y']+b['height'])-max(a['y'], b['y']))
     union = a['width']*a['height'] + b['width']*b['height'] - w*h
@@ -9,15 +10,20 @@ def iou(a, b):
 
 
 class Tracker:
+    """Track detections across frames by class and bounding-box overlap."""
+
     def __init__(self, threshold=0.25, max_missed=5):
+        """Initialize an empty tracker with an IoU threshold and missed-frame limit."""
         self.threshold, self.max_missed = threshold, max_missed
         self.tracks = {}
         self.next_id = 1
 
     def reset(self):
+        """Clear active tracks while preserving the ID counter."""
         self.tracks.clear()  # Keep counter to avoid reusing IDs after reconnect.
 
     def update(self, detections):
+        """Match detections to tracks and return them with track IDs."""
         candidates = []
         for tid, (old, missed) in self.tracks.items():
             for j, new in enumerate(detections):
