@@ -107,3 +107,4 @@ services:
     stop_grace_period: 45s
 volumes:
   kafka-data:
+  
