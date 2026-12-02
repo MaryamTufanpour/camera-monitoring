@@ -1,0 +1,14 @@
+services:
+  pipeline:
+    image: camera-monitor-gpu:local
+    build: {context: ., dockerfile: Dockerfile.gpu}
+    command: ["python", "-m", "src.main", "--config", "config/config.gpu.yaml"]
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
