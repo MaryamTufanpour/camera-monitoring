@@ -6,3 +6,5 @@ COPY requirements.txt requirements-dev.txt ./
 RUN pip install --no-cache-dir torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu124 && pip install --no-cache-dir -r requirements-dev.txt
 COPY . .
 CMD ["python", "-m", "src.main"]
+
+
