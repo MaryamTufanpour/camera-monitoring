@@ -5,12 +5,14 @@ from src.config import load_config, select_device
 
 
 def test_valid(config):
+    """Verify the sample configuration contains four cameras with two enabled."""
     assert len(config['cameras'])==4
     assert sum(c['enabled'] for c in config['cameras'])==2
 
 
 @pytest.mark.parametrize('case',['duplicate','threshold','interval','batch','device','missing','storage','decoder','empty_classes','timeout','bad_id','url','topics'])
 def test_invalid(config,tmp_path,case):
+    """Verify invalid configuration settings raise a validation error."""
     c=copy.deepcopy(config)
     if case=='duplicate': c['cameras'][1]['id']=c['cameras'][0]['id']
     if case=='threshold': c['cameras'][0]['confidence_threshold']=1.5
@@ -30,19 +32,24 @@ def test_invalid(config,tmp_path,case):
 
 
 def test_yaml_error(tmp_path):
+    """Verify malformed YAML raises a parsing error."""
     p=tmp_path/'bad.yml'; p.write_text('foo: [')
     with pytest.raises(yaml.YAMLError): load_config(p)
 
 
 @pytest.mark.parametrize('mode,available,expected',[('cpu',True,'cpu'),('auto',False,'cpu'),('auto',True,'cuda'),('cuda',True,'cuda')])
-def test_device(mode,available,expected): assert select_device(mode,available)==expected
+def test_device(mode,available,expected):
+    """Verify device selection for each mode and CUDA availability."""
+    assert select_device(mode,available)==expected
 
 
 def test_cuda_missing():
+    """Verify explicitly requesting unavailable CUDA raises an error."""
     with pytest.raises(RuntimeError): select_device('cuda',False)
 
 
 def test_host_override(monkeypatch):
+    """Verify environment overrides for RTSP and Kafka hosts."""
     monkeypatch.setenv('RTSP_HOST','localhost'); monkeypatch.setenv('KAFKA_BOOTSTRAP','localhost:29092')
     c=load_config('config/config.yaml')
     assert c['cameras'][0]['url'].startswith('rtsp://localhost:')

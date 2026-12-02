@@ -5,7 +5,10 @@ log = logging.getLogger(__name__)
 
 
 class KafkaPublisher:
+    """Publish detections and camera status updates to Kafka."""
+
     def __init__(self, config, metrics, producer=None):
+        """Use an injected producer or configure a new Kafka producer."""
         self.config, self.metrics = config, metrics
         if producer is None:
             from confluent_kafka import Producer
@@ -15,8 +18,10 @@ class KafkaPublisher:
         self.producer = producer
 
     def send(self, topic, message, received=None):
+        """Queue a JSON message with the camera ID as its Kafka key."""
         camera = message['camera_id']
         def callback(error, _):
+            """Record the delivery result and log any Kafka error."""
             if error is not None:
                 log.error('Kafka delivery failed (%s): %s', camera, error)
             self.metrics.delivered(camera, message.get('frame_id'), received, error is None, topic)
@@ -39,15 +44,19 @@ class KafkaPublisher:
             return False
 
     def detection(self, message, received):
+        """Send a message to the configured detections topic."""
         return self.send(self.config['detections_topic'], message, received)
 
     def status(self, message):
+        """Send a message to the configured camera status topic."""
         return self.send(self.config['camera_status_topic'], message)
 
     def poll(self):
+        """Process pending producer callbacks without blocking."""
         self.producer.poll(0)
 
     def close(self):
+        """Flush pending Kafka messages and return the unresolved count."""
         remaining = self.producer.flush(20)
         if remaining:
             log.error('%s Kafka messages remain unresolved after flush', remaining)

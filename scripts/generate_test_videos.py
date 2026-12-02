@@ -5,6 +5,7 @@ import subprocess
 
 
 def generate(output, missing_only=False, seconds=12):
+    """Create synthetic clips for four camera streams."""
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     for i in range(1,5):

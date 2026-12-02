@@ -1,6 +1,7 @@
 #!/bin/sh
 # Requires a running default four-camera Compose system. Mutates publisher1 temporarily.
 set -eu
+# Bring the first camera publisher back up during cleanup.
 restore() { docker compose start publisher1 >/dev/null 2>&1 || true; }
 trap restore EXIT HUP INT TERM
 all='camera_001 camera_002 camera_003 camera_004'

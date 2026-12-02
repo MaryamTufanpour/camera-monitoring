@@ -10,7 +10,10 @@ import psutil
 
 
 class Metrics:
+    """Collect camera, inference, delivery, and resource metrics."""
+
     def __init__(self, raw_path=None):
+        """Initialize metrics storage and optional JSONL logging."""
         self.lock = threading.Lock()
         self.start = time.monotonic()
         self.counts = defaultdict(Counter)
@@ -28,6 +31,7 @@ class Metrics:
         self.gpu_handles = []
 
     def enable_gpu(self):
+        """Initialize NVML for GPU resource sampling."""
         try:
             import pynvml
             pynvml.nvmlInit()
@@ -37,25 +41,30 @@ class Metrics:
             logging.getLogger(__name__).warning('GPU metrics unavailable: %s', e)
 
     def count(self, camera, metric, amount=1):
+        """Increment a named counter for a camera."""
         with self.lock:
             self.counts[camera][metric] += amount
 
     def state(self, camera, status):
+        """Record camera status and update the peak active camera count."""
         with self.lock:
             self.states[camera] = status
             self.max_active = max(self.max_active, sum(s != 'offline' for s in self.states.values()))
             self._record({'kind': 'camera_status', 'elapsed_s': time.monotonic()-self.start, 'camera_id': camera, 'status': status})
 
     def stream(self, camera, info):
+        """Record video stream metadata for a camera."""
         with self.lock:
             self.streams[camera] = info
             self._record({'kind': 'stream', 'elapsed_s': time.monotonic()-self.start, 'camera_id': camera, **info})
 
     def _record(self, row):
+        """Append a metrics row to the JSONL log when enabled."""
         if self.raw:
             self.raw.write(json.dumps(row, allow_nan=False)+'\n')
 
     def delivered(self, camera, frame_id, received, success, topic):
+        """Track Kafka delivery outcomes and successful detection latency."""
         now = time.monotonic()
         with self.lock:
             self.counts[camera]['kafka_delivered' if success else 'kafka_failed'] += 1
@@ -68,11 +77,13 @@ class Metrics:
                           'frame_id': frame_id, 'topic': topic, 'success': success, 'latency_ms': latency})
 
     def inference_time(self, ms, size):
+        """Record batch inference time and batch size."""
         with self.lock:
             self.inference.append(ms)
             self._record({'kind': 'inference', 'elapsed_s': time.monotonic()-self.start, 'batch_size': size, 'inference_ms': ms})
 
     def sample_resources(self):
+        """Sample CPU, RAM, and GPU metrics where available."""
         row = {'system_cpu_percent': psutil.cpu_percent(), 'process_cpu_percent': self.process.cpu_percent(),
                'system_ram_used_mb': psutil.virtual_memory().used/2**20, 'process_rss_mb': self.process.memory_info().rss/2**20,
                'gpu_util_percent': None, 'gpu_memory_used_mb': None}
@@ -96,11 +107,13 @@ class Metrics:
             self._record({'kind': 'resources', 'elapsed_s': time.monotonic()-self.start, **row})
 
     def summary(self, elapsed=None):
+        """Summarize throughput, latency, camera status, and resource usage."""
         elapsed = max(0.001, time.monotonic()-self.start if elapsed is None else elapsed)
         with self.lock:
             counts = {k: dict(v) for k, v in self.counts.items()}
             fps = {k: v.get('processed', 0)/elapsed for k,v in counts.items()}
             def percentile(items, p):
+                """Return a percentile when samples are available."""
                 return float(np.percentile(items, p)) if items else None
             resources = list(self.resources)
             averages = {k: float(np.mean([r[k] for r in resources])) for k in ('system_cpu_percent','process_cpu_percent','system_ram_used_mb','process_rss_mb','child_rss_mb')} if resources else {}
@@ -116,6 +129,7 @@ class Metrics:
                     'mean_resources': averages}
 
     def close(self):
+        """Close the raw log and shut down NVML if initialized."""
         if self.raw:
             self.raw.close()
             self.raw = None
@@ -124,6 +138,7 @@ class Metrics:
 
 
 def hardware_info():
+    """Report the platform, CPU, RAM, and visible GPUs."""
     info = {'platform': platform.platform(), 'cpu': platform.processor(), 'logical_cpus': psutil.cpu_count(),
             'ram_mb': psutil.virtual_memory().total/2**20}
     try:

@@ -5,6 +5,7 @@ from pathlib import Path
 
 
 def render_benchmark(path, out):
+    """Render a recorded benchmark summary as a Markdown report."""
     d=json.loads(Path(path).read_text()); c=d['configuration']; i=c['inference']
     lines=['# Performance report (recorded run)','',f"Source: `{path}`. Duration: {d['duration_s']:.2f} s; requested window completed: {d['completed_requested_duration']}.", '',f"Hardware: `{d['hardware']}`",f"Device: {d['device']}; decoder modes: `{d['decoder_final_modes']}`.",f"Model: {i['model']}; input {i['image_size']}; batch {i['batch_size']}; peak active cameras: {d['peak_active_cameras']}.",'','| Camera | Stream properties | Interval | Processed FPS | Queue drops | Skipped | Detection ACKs | Detection failures |','|---|---|---:|---:|---:|---:|---:|---:|']
     for cam in c['cameras']:
@@ -18,6 +19,7 @@ def render_benchmark(path, out):
 
 
 def render_evaluation(path,out):
+    """Render recorded model evaluation results as a Markdown report."""
     d=json.loads(Path(path).read_text()); lines=['# Model evaluation (recorded run)','',f"Model: {d['model']}; class: {d['target_class']}; video: `{d['video']}` ({d['fps']} FPS).",'','| Threshold | Confirm frames | False alarms/h | Detected | Missed | Mean delay (s) |','|---:|---:|---:|---:|---:|---:|']
     for r in d['threshold_results']:
         lines.append(f"| {r['threshold']} | {r['consecutive']} | {r['false_alarms_per_hour']} | {r['detected_intervals']} | {r['missed_intervals']} | {r['mean_first_detection_delay_s']} |")

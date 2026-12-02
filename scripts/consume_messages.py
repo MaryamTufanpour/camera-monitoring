@@ -5,6 +5,7 @@ from confluent_kafka import Consumer
 
 
 def main():
+    """Consume messages from the selected Kafka topics and print them as JSON."""
     p=argparse.ArgumentParser()
     p.add_argument('--bootstrap',default='kafka:9092')
     p.add_argument('--topic',choices=['detections','camera-status','both'],default='both')

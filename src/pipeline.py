@@ -11,7 +11,10 @@ log = logging.getLogger(__name__)
 
 
 class Pipeline:
+    """Coordinate camera capture, batched inference, and result publishing."""
+
     def __init__(self, config, detector, publisher, storage, metrics, stop=None, camera_factory=Camera):
+        """Set up enabled cameras, their trackers, and pipeline dependencies."""
         self.config, self.detector, self.publisher, self.storage, self.metrics = config, detector, publisher, storage, metrics
         self.stop = stop or threading.Event()
         self.cameras = [camera_factory(c, config['pipeline'], self.stop, metrics, publisher.status) for c in config['cameras'] if c['enabled']]
@@ -45,6 +48,7 @@ class Pipeline:
         return batch
 
     def process(self, frames):
+        """Detect and track objects, store relevant frames, and publish results."""
         if not frames:
             return
         started = time.monotonic()
@@ -89,6 +93,7 @@ class Pipeline:
             self.publisher.detection(message, frame.received)
 
     def run(self, duration=None):
+        """Run the pipeline until shutdown or the requested duration elapses."""
         if not self.cameras:
             raise ValueError('No enabled cameras')
         start = time.monotonic()

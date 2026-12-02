@@ -3,6 +3,7 @@ from .config import select_device
 
 
 def bounding_box(coords, width, height):
+    """Convert corner coordinates to a box clipped to the image."""
     x1, y1, x2, y2 = coords
     x1, x2 = [max(0, min(width, round(v))) for v in (x1, x2)]
     y1, y2 = [max(0, min(height, round(v))) for v in (y1, y2)]
@@ -10,11 +11,15 @@ def bounding_box(coords, width, height):
 
 
 def filter_detections(detections, classes, threshold):
+    """Keep detections that meet the class and confidence filters."""
     return [d for d in detections if d['class'] in classes and d['confidence'] >= threshold]
 
 
 class Detector:
+    """Run batched object detection for configured classes."""
+
     def __init__(self, config, model=None, cuda_available=None):
+        """Select a device and prepare the model and target classes."""
         self.config = config
         self.device = select_device(config['device'], cuda_available)
         if model is None:
@@ -42,6 +47,7 @@ class Detector:
             raise ValueError('Some target classes are not in the model')
 
     def predict(self, images, min_confidence):
+        """Run inference and return one detection list per image."""
         if not images:
             return []
         predictions = self.model.predict(images, device=self.device, imgsz=self.config['image_size'],

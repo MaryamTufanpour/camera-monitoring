@@ -4,6 +4,7 @@ from src.metrics import Metrics
 
 
 def test_metrics(monkeypatch,tmp_path):
+    """Verify throughput, latency, resource summaries, and JSONL output."""
     m=Metrics(tmp_path/'raw.jsonl')
     m.count('a','processed',10); m.count('a','skipped',4); m.count('a','dropped',2)
     monkeypatch.setattr(time,'monotonic',lambda:100.)

@@ -15,6 +15,8 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class Frame:
+    """A decoded frame with its camera ID, timing, and stream generation."""
+
     camera_id: str
     frame_id: int
     timestamp: str
@@ -24,6 +26,7 @@ class Frame:
 
 
 def supports_cuda_decode():
+    """Check whether FFmpeg advertises CUDA decoding support."""
     try:
         p = subprocess.run(['ffmpeg', '-hide_banner', '-hwaccels'], capture_output=True, text=True, timeout=5, check=True)
         return 'cuda' in p.stdout.split()  # Build capability, not proof of working driver.
@@ -32,12 +35,16 @@ def supports_cuda_decode():
 
 
 class FFmpegReader:
+    """Read raw video frames from an RTSP stream using FFmpeg."""
+
     def __init__(self, url, timeout, decoder='cpu'):
+        """Set the stream URL, read timeout, and decoder mode."""
         self.url, self.timeout, self.decoder = url, timeout, decoder
         self.process = None
         self.width = self.height = 0
 
     def open(self):
+        """Probe the stream and start FFmpeg decoding."""
         timeout_us = str(int(self.timeout*1e6))
         source = ['-rtsp_transport', 'tcp', '-timeout', timeout_us]
         probe = subprocess.run(['ffprobe', '-v', 'error', *source, '-select_streams', 'v:0', '-show_entries',
@@ -57,6 +64,7 @@ class FFmpegReader:
         self.process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
 
     def read(self, stop):
+        """Read one BGR frame, returning None on shutdown."""
         deadline = time.monotonic() + self.timeout
         data = bytearray()
         length = self.width*self.height*3
@@ -75,6 +83,7 @@ class FFmpegReader:
         return np.frombuffer(data, np.uint8).reshape(self.height, self.width, 3)
 
     def close(self):
+        """Stop FFmpeg and close its output pipe."""
         if self.process is not None:
             if self.process.poll() is None:
                 self.process.terminate()
@@ -88,7 +97,10 @@ class FFmpegReader:
 
 
 class Camera(threading.Thread):
+    """Capture and queue sampled frames from one camera."""
+
     def __init__(self, config, pipeline, stop, metrics, publish_status, reader_factory=FFmpegReader):
+        """Configure the camera thread, frame queue, and decoder."""
         super().__init__(name=config['id'], daemon=True)
         self.config, self.pipeline, self.stop = config, pipeline, stop
         self.metrics, self.publish_status = metrics, publish_status
@@ -105,6 +117,7 @@ class Camera(threading.Thread):
                 log.warning('%s: CUDA decoder not advertised; using CPU', self.name)
 
     def set_status(self, status, reason, force=False):
+        """Publish camera status on change, at intervals, or when forced."""
         now = time.monotonic()
         if force or status != self.status or now-self.last_status >= self.pipeline['status_interval_seconds']:
             if status != self.status or force:
@@ -114,6 +127,7 @@ class Camera(threading.Thread):
             self.publish_status(status_message(self.name, status, reason))
 
     def enqueue(self, frame):
+        """Queue a frame and report whether the oldest frame was dropped."""
         dropped = False
         try:
             self.frames.put_nowait(frame)
@@ -128,6 +142,7 @@ class Camera(threading.Thread):
         return dropped
 
     def clear_frames(self):
+        """Drain queued frames and count them as dropped."""
         while True:
             try:
                 self.frames.get_nowait()
@@ -136,6 +151,7 @@ class Camera(threading.Thread):
                 return
 
     def run(self):
+        """Read and sample frames, reconnecting after stream failures."""
         self.set_status('offline', 'starting', force=True)
         while not self.stop.is_set():
             reader = self.reader_factory(self.config['url'], self.pipeline['read_timeout_seconds'], self.decoder)
